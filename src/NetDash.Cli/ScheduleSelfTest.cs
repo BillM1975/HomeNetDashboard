@@ -95,6 +95,27 @@ static class ScheduleSelfTest
         Check("extension still applies over an exception", ScheduleStatus.For(bed, At(26, 2), [late], [earlyEnd]).Text,
             "In effect now · ends today at 5:30 AM (in 3h 30m)");
 
+        // ---- Exact times ----
+        string Pick(RouterSchedule s, TempRuleKind k, string text, DateTime now) =>
+            ScheduleTimes.Resolve(s, k, text, now) is { Choice: { } c } ? $"{c.Start:ddd HH:mm}-{c.Until:ddd HH:mm}" : ScheduleTimes.Resolve(s, k, text, now).Problem!;
+        Check("start early at 9:10 PM", Pick(bed, TempRuleKind.StartEarly, "9:10 PM", At(25, 19)), "Wed 21:10-Wed 22:25");
+        Check("start later at 11:40 PM", Pick(bed, TempRuleKind.StartLate, "11:40 pm", At(25, 19)), "Wed 22:25-Wed 23:40");
+        Check("start later, after midnight", Pick(bed, TempRuleKind.StartLate, "12:15 AM", At(25, 19)), "Wed 22:25-Thu 00:15");
+        Check("start later while in effect: lifts from now", Pick(bed, TempRuleKind.StartLate, "11:40 PM", At(25, 23)), "Wed 23:00-Wed 23:40");
+        Check("end early at 5:50 AM", Pick(bed, TempRuleKind.EndEarly, "5:50 AM", At(25, 19)), "Thu 05:50-Thu 06:30");
+        Check("end later at 9:20 AM", Pick(bed, TempRuleKind.EndLate, "9:20a", At(25, 19)), "Thu 06:30-Thu 09:20");
+        Check("AM/PM left off, only one fits", Pick(bed, TempRuleKind.StartEarly, "910", At(25, 19)), "Wed 21:10-Wed 22:25");
+        Check("AM/PM left off, both fit", Pick(bed, TempRuleKind.EndLate, "8:00", At(25, 19)), "Add AM or PM.");
+        Check("24-hour time", Pick(bed, TempRuleKind.StartLate, "23:40", At(25, 19)), "Wed 22:25-Wed 23:40");
+        Check("out of range", Pick(bed, TempRuleKind.StartEarly, "11 PM", At(25, 19)), "Choose a time from today at 7:02 PM to today at 10:24 PM.");
+        Check("end-later range stops when the schedule next starts", Pick(bed, TempRuleKind.EndLate, "", At(25, 19)),
+            "Choose a time from tomorrow at 6:31 AM to tomorrow at 10:25 PM.");
+        foreach (var bad in new[] { "bedtime", "10:75 PM", "25:00", "13 PM", "0 AM" })
+            Check($"not a time: {bad}", Pick(bed, TempRuleKind.StartLate, bad, At(25, 19)), "Type a time like 10:45 PM.");
+        Check("start early while in effect: unavailable", (ScheduleTimes.Range(bed, TempRuleKind.StartEarly, At(25, 23)) is null).ToString(), "True");
+        Check("disabled rule: unavailable", (ScheduleTimes.Range(off, TempRuleKind.StartLate, At(25, 19)) is null).ToString(), "True");
+        Check("suggestions are quarter hours", string.Join(",", ScheduleTimes.Suggestions((At(25, 21, 40), At(25, 22, 24))).Select(t => $"{t:HH:mm}")), "21:45,22:00,22:15");
+
         // ---- Router rule order (exception must land right above its schedule, after adjacent blocks) ----
         string Order(params (string, string, string?)[] rules) => string.Join(",", NetDash.UniFi.UniFiProvider.ArrangeForTest(rules));
         Check("this console: exception goes after the DNS/Telegram blocks, right above BedTime",

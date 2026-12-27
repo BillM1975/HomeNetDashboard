@@ -304,9 +304,9 @@ public partial class MainWindow : Window
             var changeRows = changes.Select(c => new ChangeRow(ScheduleChanges.Describe(c.Kind, c.Start, c.Until, now), c)).ToList();
             return new ScheduleRow(s.Name, s.WhoText(m => names.GetValueOrDefault(MacAddress.Normalize(m) ?? m)), what, st.Text, bg, fg,
                 s, changeRows, CanChange: _service.CanPause && ScheduleChanges.EndLater(s, now).Any(),
-                CanStartEarly: ScheduleChanges.StartEarly(s, now).Any(),
-                CanStartLater: ScheduleChanges.StartLater(s, now).Any(),
-                CanEndEarly: ScheduleChanges.EndEarly(s, now).Any(),
+                CanStartEarly: ScheduleChanges.StartEarly(s, now).Any() || ScheduleTimes.Range(s, TempRuleKind.StartEarly, now) is not null,
+                CanStartLater: ScheduleChanges.StartLater(s, now).Any() || ScheduleTimes.Range(s, TempRuleKind.StartLate, now) is not null,
+                CanEndEarly: ScheduleChanges.EndEarly(s, now).Any() || ScheduleTimes.Range(s, TempRuleKind.EndEarly, now) is not null,
                 CanSkip: ScheduleChanges.SkipTonight(s, now) is not null && !changes.Any(c => c.Kind == TempRuleKind.SkipTonight));
         }).ToList();
         ScheduleList.ItemsSource = rows;
@@ -441,16 +441,16 @@ public partial class MainWindow : Window
     // ---- Schedule one-off changes (start early / end later) ----
 
     private void StartEarly_Click(object sender, RoutedEventArgs e) =>
-        ShowChoices(sender, s => ScheduleChanges.StartEarly(s, DateTime.Now));
+        ShowChoices(sender, TempRuleKind.StartEarly, s => ScheduleChanges.StartEarly(s, DateTime.Now));
 
     private void EndLater_Click(object sender, RoutedEventArgs e) =>
-        ShowChoices(sender, s => ScheduleChanges.EndLater(s, DateTime.Now));
+        ShowChoices(sender, TempRuleKind.EndLate, s => ScheduleChanges.EndLater(s, DateTime.Now));
 
     private void StartLater_Click(object sender, RoutedEventArgs e) =>
-        ShowChoices(sender, s => ScheduleChanges.StartLater(s, DateTime.Now));
+        ShowChoices(sender, TempRuleKind.StartLate, s => ScheduleChanges.StartLater(s, DateTime.Now));
 
     private void EndEarly_Click(object sender, RoutedEventArgs e) =>
-        ShowChoices(sender, s => ScheduleChanges.EndEarly(s, DateTime.Now));
+        ShowChoices(sender, TempRuleKind.EndEarly, s => ScheduleChanges.EndEarly(s, DateTime.Now));
 
     private async void Skip_Click(object sender, RoutedEventArgs e)
     {
@@ -458,7 +458,7 @@ public partial class MainWindow : Window
             await ChangeScheduleAsync(s, c);
     }
 
-    private void ShowChoices(object sender, Func<RouterSchedule, IEnumerable<ScheduleChanges.Choice>> choices)
+    private void ShowChoices(object sender, TempRuleKind kind, Func<RouterSchedule, IEnumerable<ScheduleChanges.Choice>> choices)
     {
         if (sender is not Button { Tag: RouterSchedule s } btn) return;
         var menu = new ContextMenu { PlacementTarget = btn, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
@@ -467,6 +467,17 @@ public partial class MainWindow : Window
             var mi = new MenuItem { Header = c.Label };
             mi.Click += async (_, _) => await ChangeScheduleAsync(s, c);
             menu.Items.Add(mi);
+        }
+        if (ScheduleTimes.Range(s, kind, DateTime.Now) is not null)
+        {
+            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+            var pick = new MenuItem { Header = "Pick a time…" };
+            pick.Click += async (_, _) =>
+            {
+                var dialog = new PickTimeWindow(s, kind) { Owner = this };
+                if (dialog.ShowDialog() == true && dialog.Choice is { } c) await ChangeScheduleAsync(s, c);
+            };
+            menu.Items.Add(pick);
         }
         if (menu.Items.Count == 0) menu.Items.Add(new MenuItem { Header = "No options right now", IsEnabled = false });
         menu.IsOpen = true;
